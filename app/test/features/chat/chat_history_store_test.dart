@@ -227,8 +227,11 @@ void main() {
 
     test('最近有聊天记录的实例', () async {
       await store.save('inst-1', <ChatEntry>[entry(0)]);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
       await store.save('inst-2', <ChatEntry>[entry(0)]);
+      // 修改时间的精度是秒（Android、Linux 上都是）：隔几十毫秒写两个文件分不出
+      // 先后，Windows 上才分得出。所以要的先后直接设上去，不靠真实的时间。
+      aged(File('${root.path}/chat/inst-1.jsonl'), 2);
+      aged(File('${root.path}/chat/inst-2.jsonl'), 1);
 
       expect(
         await store.latestInstanceId(<String>['inst-1', 'inst-2', 'inst-3']),
