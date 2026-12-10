@@ -51,6 +51,13 @@ class RuntimeProcessManager(
             } catch (e: Throwable) {
                 events.emit("process", mapOf("name" to name, "line" to "[bot] 插件预置失败（不影响启动）：${e.message}"))
             }
+            // 聊天桥要抢在 Bot 前面就位：开关开着时开始连 Bot 的内部端口；
+            // 关着时确认代理已放掉 WS 端口，Bot 适配器才绑得上。
+            try {
+                OnebotProxy.prepareForBot(args)
+            } catch (e: Throwable) {
+                events.emit("process", mapOf("name" to name, "line" to "[bot] 聊天桥准备失败：${e.message}"))
+            }
         }
         val script = scripts.processScript(name, args)
         val builder = ProcessBuilder(commandBuilder.scriptCommand(script))
@@ -69,6 +76,14 @@ class RuntimeProcessManager(
         try {
             val managed = processes[name]
             if (managed != null) {
+                if (name == "bot") {
+                    // 先让聊天桥放掉 WS 端口，SnowLuma 才能尽早开始重连。
+                    try {
+                        OnebotProxy.onBotStopping()
+                    } catch (e: Throwable) {
+                        events.emit("process", mapOf("name" to name, "line" to "[bot] 聊天桥释放端口失败：${e.message}"))
+                    }
+                }
                 // snowluma 进程树复杂（proot → bash → Xvfb + fluxbox + QQ + node），
                 // stop 脚本在另一个 proot 里用 pgrep -f 扫描 /proc（即 host 的 /proc），
                 // 可能误杀 snowluma 自己的 proot（managed.process）导致 consumeProcess
@@ -322,12 +337,31 @@ class RuntimeProcessManager(
             }
         }
         events.emit("process", mapOf("name" to name, "line" to "[$name] exited with $code"))
+        // Bot 进程没了，代理也就没有存在的前提（崩溃退出同样会走到这里）。
+        if (name == "bot") {
+            try {
+                OnebotProxy.onBotExited()
+            } catch (e: Throwable) {
+                events.emit("process", mapOf("name" to name, "line" to "[bot] 聊天桥收尾失败：${e.message}"))
+            }
+        }
     }
 
     private fun statusFor(name: String): String {
         val managed = processes[name] ?: return "stopped"
         return if (managed.process?.isAlive == true) "running" else managed.state
     }
+
+    // ── 聊天桥 ──
+
+    fun chatSend(text: String, imageNames: List<String>, reply: MessageSummary?): Map<String, Any?> =
+        OnebotProxy.send(text, imageNames, reply)
+
+    fun chatRemember(entries: List<MessageSummary>) = OnebotProxy.remember(entries)
+
+    fun chatRecent(limit: Int): List<Map<String, Any?>> = OnebotProxy.recent(limit)
+
+    fun chatStatus(): Map<String, Any?> = OnebotProxy.status()
 }
 
 private fun ArrayDeque<String>.addBounded(line: String) {

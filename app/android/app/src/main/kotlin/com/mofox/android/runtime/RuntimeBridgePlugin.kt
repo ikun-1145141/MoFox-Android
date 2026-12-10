@@ -37,6 +37,8 @@ class RuntimeBridgePlugin {
         val installer = RootfsInstaller(appContext)
         val processManager = RuntimeProcessManager(appContext, installer, events)
         this.processManager = processManager
+        // 聊天桥是进程级单例（不能随 Flutter 页面销毁），事件总线跟着最新的实例走。
+        OnebotProxy.attach(events)
         val fileService = RuntimeFileService(RootfsPathResolver(installer.ubuntuPath))
 
         channel = MethodChannel(engine.dartExecutor.binaryMessenger, "mofox/runtime").also {
@@ -80,6 +82,22 @@ class RuntimeBridgePlugin {
                         null
                     }
                     "processStatus" -> result.success(processManager.status())
+                    "chatSend" -> runAsync(result) {
+                        processManager.chatSend(
+                            text = call.argument<String>("text").orEmpty(),
+                            imageNames = call.argument<List<String>>("imageNames").orEmpty(),
+                            reply = call.argument<Map<String, Any?>>("reply")?.let(::messageSummaryOf),
+                        )
+                    }
+                    "chatSeed" -> runAsync(result) {
+                        val entries = call.argument<List<Map<String, Any?>>>("entries").orEmpty()
+                        processManager.chatRemember(entries.map(::messageSummaryOf))
+                        null
+                    }
+                    "chatRecent" -> runAsync(result) {
+                        processManager.chatRecent(call.argument<Int>("limit") ?: CHAT_RECENT_LIMIT)
+                    }
+                    "chatStatus" -> result.success(processManager.chatStatus())
                     "systemStats" -> runAsync(result) { systemStats(appContext) }
                     "openShell" -> runAsync(result) {
                         val cwd = call.argument<String>("cwd") ?: "/root"
@@ -358,6 +376,16 @@ class RuntimeBridgePlugin {
         }
     }
 
+    /** 界面交来的一条消息的摘要。数字在通道那头可能是 Integer 也可能是 Long。 */
+    private fun messageSummaryOf(raw: Map<String, Any?>): MessageSummary = MessageSummary(
+        id = (raw["id"] as? Number)?.toLong() ?: 0L,
+        local = raw["local"] == true,
+        role = raw["role"] as? String ?: "",
+        text = raw["text"] as? String ?: "",
+        hasImage = raw["hasImage"] == true,
+        timeSec = (raw["timeSec"] as? Number)?.toLong() ?: 0L,
+    )
+
     private fun runFileAsync(
         result: MethodChannel.Result,
         call: io.flutter.plugin.common.MethodCall,
@@ -557,3 +585,4 @@ private data class ShellSession(val pty: PtyProcess)
 private const val MAX_IMPORT_FILES = 10_000
 private const val MAX_IMPORT_FILE_BYTES = 128 * 1024 * 1024
 private const val MAX_IMPORT_TOTAL_BYTES = 512L * 1024 * 1024
+private const val CHAT_RECENT_LIMIT = 300

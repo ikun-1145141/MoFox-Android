@@ -104,6 +104,45 @@ void main() {
     );
     expect(calls, <String>['directory', 'key']);
   });
+
+  test('chat history is deleted before the local record disappears', () async {
+    final calls = <String>[];
+    final service = InstanceDeletionService(
+      deleteDirectory: (_) async => calls.add('directory'),
+      deleteWebuiKey: (_) async => calls.add('key'),
+      deleteChatHistory: (id) async => calls.add('chat:$id'),
+      removeRecord: (_) async => calls.add('record'),
+    );
+
+    await service.delete(
+      _instance,
+      isActive: false,
+      stopActiveProcesses: () async => calls.add('stop'),
+    );
+
+    expect(calls, <String>['directory', 'key', 'chat:test-instance', 'record']);
+  });
+
+  test('chat history cleanup failure does not block deletion', () async {
+    final calls = <String>[];
+    final service = InstanceDeletionService(
+      deleteDirectory: (_) async => calls.add('directory'),
+      deleteWebuiKey: (_) async => calls.add('key'),
+      deleteChatHistory: (_) async {
+        calls.add('chat');
+        throw StateError('chat store unavailable');
+      },
+      removeRecord: (_) async => calls.add('record'),
+    );
+
+    await service.delete(
+      _instance,
+      isActive: false,
+      stopActiveProcesses: () async => calls.add('stop'),
+    );
+
+    expect(calls, <String>['directory', 'key', 'chat', 'record']);
+  });
 }
 
 final Instance _instance = Instance(

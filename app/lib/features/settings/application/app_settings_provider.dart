@@ -6,6 +6,8 @@ const String _dynamicColorKey = 'dynamic_color_enabled';
 const String _mainImageModeKey = 'main_image_mode';
 const String _terminalHapticsKey = 'terminal_haptics_enabled';
 const String _lockScreenKeepAliveKey = 'lockScreenKeepAlive';
+const String _chatBridgeEnabledKey = 'chat_bridge_enabled';
+const String _chatNoticeDismissedKey = 'chat_notice_dismissed';
 
 enum AppThemeMode {
   system,
@@ -44,6 +46,8 @@ class AppSettings {
     required this.mainImageMode,
     required this.terminalHapticsEnabled,
     required this.lockScreenKeepAlive,
+    required this.chatBridgeEnabled,
+    required this.chatNoticeDismissed,
   });
 
   final AppThemeMode themeMode;
@@ -54,12 +58,21 @@ class AppSettings {
   /// 锁屏保活：实例运行期间持有 CPU partial wake lock，锁屏不进深度休眠。
   final bool lockScreenKeepAlive;
 
+  /// 内置聊天窗口：开启后 Bot 启动时适配器改监听内部端口，由启动器内的
+  /// 本地代理接管原 WS 端口。关闭即恢复 SnowLuma 直连 Bot。
+  final bool chatBridgeEnabled;
+
+  /// 聊天窗口顶部那条说明，用户点过「不再显示」之后不再出现。
+  final bool chatNoticeDismissed;
+
   AppSettings copyWith({
     AppThemeMode? themeMode,
     bool? dynamicColorEnabled,
     MainImageMode? mainImageMode,
     bool? terminalHapticsEnabled,
     bool? lockScreenKeepAlive,
+    bool? chatBridgeEnabled,
+    bool? chatNoticeDismissed,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -69,6 +82,9 @@ class AppSettings {
           terminalHapticsEnabled ?? this.terminalHapticsEnabled,
       lockScreenKeepAlive:
           lockScreenKeepAlive ?? this.lockScreenKeepAlive,
+      chatBridgeEnabled: chatBridgeEnabled ?? this.chatBridgeEnabled,
+      chatNoticeDismissed:
+          chatNoticeDismissed ?? this.chatNoticeDismissed,
     );
   }
 }
@@ -91,8 +107,10 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
       ),
       terminalHapticsEnabled: prefs.getBool(_terminalHapticsKey) ?? true,
       lockScreenKeepAlive: prefs.getBool(_lockScreenKeepAliveKey) ?? false,
-    );
-  }
+        chatBridgeEnabled: prefs.getBool(_chatBridgeEnabledKey) ?? true,
+        chatNoticeDismissed: prefs.getBool(_chatNoticeDismissedKey) ?? false,
+      );
+    }
 
   Future<void> setThemeMode(AppThemeMode mode) async {
     final prefs = await SharedPreferences.getInstance();
@@ -123,6 +141,19 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
     await prefs.setBool(_lockScreenKeepAliveKey, enabled);
     _update((settings) => settings.copyWith(lockScreenKeepAlive: enabled));
   }
+
+    Future<void> setChatBridgeEnabled({required bool enabled}) async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_chatBridgeEnabledKey, enabled);
+      _update((settings) => settings.copyWith(chatBridgeEnabled: enabled));
+    }
+
+    /// 聊天窗口顶部的说明，点过一次「不再显示」就永远不再出现。
+    Future<void> setChatNoticeDismissed() async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_chatNoticeDismissedKey, true);
+      _update((settings) => settings.copyWith(chatNoticeDismissed: true));
+    }
 
   void _update(AppSettings Function(AppSettings settings) update) {
     final current = state.valueOrNull;

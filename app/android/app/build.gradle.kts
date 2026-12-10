@@ -71,6 +71,23 @@ android {
             isShrinkResources = false
         }
     }
+
+    testOptions {
+        unitTests {
+            // 聊天桥用 android.util.Log 打日志。JVM 测试里没有 Android 框架，
+            // 让这类调用返回默认值，而不是抛异常把被测代码打断。
+            isReturnDefaultValues = true
+        }
+    }
+}
+
+dependencies {
+    // 聊天桥：同时提供 WebSocket 服务端和客户端，纯 Java，无 native 依赖。
+    implementation("org.java-websocket:Java-WebSocket:1.5.7")
+
+    testImplementation("junit:junit:4.13.2")
+    // JVM 单测里 android.jar 的 org.json 是空壳，换成真实现。
+    testImplementation("org.json:json:20240303")
 }
 
 kotlin {

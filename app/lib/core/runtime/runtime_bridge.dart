@@ -1,8 +1,9 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mofox_android/features/chat/domain/chat_models.dart';
 
-import '../../features/dashboard/domain/system_stats.dart';
 import '../../features/assistant/domain/assistant_models.dart';
+import '../../features/dashboard/domain/system_stats.dart';
 import '../../features/file_manager/domain/rootfs_file_exception.dart';
 import '../../features/file_manager/domain/rootfs_file_models.dart';
 import '../../features/file_manager/domain/rootfs_file_scope.dart';
@@ -170,6 +171,97 @@ class RuntimeBridge {
       final line = _cleanInstallLogLine(payload['line']?.toString() ?? '');
       return ProcessEvent(name: name, line: line);
     }).where((event) => event.name.isNotEmpty && event.line.isNotEmpty);
+  }
+
+  /// 聊天桥的事件：新消息、状态变化。
+  ///
+  /// 与 [processEvents] 共用同一条平台事件流，这里只挑出 `chat` 主题。
+  Stream<ChatBridgeEvent> chatEvents() {
+    return _eventStream
+        .where(
+          (event) =>
+              event is Map<Object?, Object?> && event['topic'] == 'chat',
+        )
+        .cast<Map<Object?, Object?>>()
+        .map((event) => event['payload'])
+        .where((payload) => payload is Map<Object?, Object?>)
+        .cast<Map<Object?, Object?>>()
+        .map(ChatBridgeEvent.tryFromMap)
+        .where((event) => event != null)
+        .cast<ChatBridgeEvent>();
+  }
+
+  /// 聊天窗口发消息。消息直接交给 Bot，不经过 QQ 协议端。
+  ///
+  /// [imageNames] 是已经在聊天图片目录里的图片；[reply] 是要引用的消息。
+  Future<ChatSendResult> chatSend(
+    String text, {
+    List<String> imageNames = const <String>[],
+    ChatQuote? reply,
+  }) async {
+    final result = await _channel.invokeMethod<Map<Object?, Object?>>(
+      'chatSend',
+      <String, Object>{
+        'text': text,
+        'imageNames': imageNames,
+        if (reply != null)
+          'reply': <String, Object>{
+            'id': reply.messageId,
+            'local': reply.messageLocal,
+            'role': reply.role.name,
+            'text': reply.text,
+            'hasImage': reply.hasImage,
+          },
+      },
+    );
+    return ChatSendResult.tryFromMap(
+          result ?? const <Object?, Object?>{},
+        ) ??
+        const ChatSendResult.failed('原生层返回了无效数据');
+  }
+
+  /// 把聊天记录里的消息告诉代理。
+  ///
+  /// 代理的消息表只在内存里，Bot 每次连上来是空的；而 Bot 自己的聊天历史还在，
+  /// 它回过头引用较早的窗口消息时要答得上来。只传还认得出 ID 的消息。
+  Future<void> chatSeed(Iterable<ChatMessage> messages) async {
+    await _channel.invokeMethod<void>(
+      'chatSeed',
+      <String, Object>{
+        'entries': <Object>[
+          for (final message in messages)
+            if (message.messageId != 0)
+              <String, Object>{
+                'id': message.messageId,
+                'local': message.messageLocal,
+                'role': message.role.name,
+                'text': message.text,
+                'hasImage': message.images.isNotEmpty,
+                'timeSec': message.time.millisecondsSinceEpoch ~/ 1000,
+              },
+        ],
+      },
+    );
+  }
+
+  /// 代理记得的最近聊天消息（Bot 本次运行期间的），按时间升序。
+  Future<List<ChatMessage>> chatRecent({int limit = 300}) async {
+    final result = await _channel.invokeMethod<List<Object?>>(
+      'chatRecent',
+      <String, Object>{'limit': limit},
+    );
+    return (result ?? const <Object?>[])
+        .whereType<Map<Object?, Object?>>()
+        .map(ChatMessage.tryFromMap)
+        .whereType<ChatMessage>()
+        .toList(growable: false);
+  }
+
+  /// 拉一份聊天桥状态。
+  Future<ChatBridgeStatus> chatStatus() async {
+    final result =
+        await _channel.invokeMethod<Map<Object?, Object?>>('chatStatus');
+    return ChatBridgeStatus.fromMap(result ?? const <Object?, Object?>{});
   }
 
   /// 拉一份 Android 设备和运行负载快照。

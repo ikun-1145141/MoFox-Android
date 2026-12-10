@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:mofox_android/core/runtime/runtime_bridge.dart';
 import 'package:mofox_android/core/security/webui_key_store.dart';
+import 'package:mofox_android/core/utils/app_logger.dart';
+import 'package:mofox_android/features/chat/application/chat_history_store.dart';
 import 'package:mofox_android/features/instance/application/instance_repository.dart';
 import 'package:mofox_android/features/instance/domain/instance.dart';
 
@@ -18,13 +20,16 @@ class InstanceDeletionService {
     required InstanceDirectoryDeleter deleteDirectory,
     required InstanceIdDeleter deleteWebuiKey,
     required InstanceIdDeleter removeRecord,
+    InstanceIdDeleter? deleteChatHistory,
   })  : _deleteDirectory = deleteDirectory,
         _deleteWebuiKey = deleteWebuiKey,
-        _removeRecord = removeRecord;
+        _removeRecord = removeRecord,
+        _deleteChatHistory = deleteChatHistory;
 
   final InstanceDirectoryDeleter _deleteDirectory;
   final InstanceIdDeleter _deleteWebuiKey;
   final InstanceIdDeleter _removeRecord;
+  final InstanceIdDeleter? _deleteChatHistory;
 
   Future<void> delete(
     Instance instance, {
@@ -45,6 +50,13 @@ class InstanceDeletionService {
       InstanceDeletionStage.deletingSecret,
       () => _deleteWebuiKey(instance.id),
     );
+    // 聊天记录是本机派生出来的数据，实例目录都没了它就没有意义。
+    // 清不掉也不该挡住删实例：最坏是多留一个没人引用的文件。
+    try {
+      await _deleteChatHistory?.call(instance.id);
+    } on Object catch (error) {
+      appLogger.w('instance: 删除实例 ${instance.id} 的聊天记录失败: $error');
+    }
     await _runStep(
       InstanceDeletionStage.removingRecord,
       () => _removeRecord(instance.id),
@@ -108,6 +120,7 @@ final instanceDeletionServiceProvider =
       }
     },
     deleteWebuiKey: WebuiKeyStore.delete,
+    deleteChatHistory: const ChatHistoryStore().delete,
     removeRecord: repository.remove,
   );
 });

@@ -8,6 +8,8 @@ import 'package:mofox_android/core/platform/screen_wake_lock.dart';
 import 'package:mofox_android/core/runtime/runtime_bridge.dart';
 import 'package:mofox_android/core/utils/app_logger.dart';
 import 'package:mofox_android/core/utils/log_redaction.dart';
+import 'package:mofox_android/features/chat/application/chat_history_store.dart';
+import 'package:mofox_android/features/chat/domain/chat_ports.dart';
 import 'package:mofox_android/features/instance/domain/instance.dart';
 import 'package:mofox_android/features/settings/application/app_settings_provider.dart';
 import 'package:mofox_android/features/troubleshooting/application/error_report_provider.dart';
@@ -24,6 +26,7 @@ class ProcessConsoleState {
     this.snowlumaWebuiUrl,
     this.snowlumaManualPanel = false,
     this.snowlumaManualPayload,
+    this.botReady = false,
   });
 
   factory ProcessConsoleState.initial() => const ProcessConsoleState(
@@ -57,6 +60,12 @@ class ProcessConsoleState {
   /// 手动面板的实时虚拟屏幕截图（file:hostPath#version）。
   final String? snowlumaManualPayload;
 
+  /// Bot 是否已完全启动，以日志里的「Neo-MoFox Bot 启动成功」为准。
+  ///
+  /// 进程在跑不等于可用：从进程启动到完全就绪有几十秒，这段时间交给 Bot 的
+  /// 消息会丢。
+  final bool botReady;
+
   bool get isBusy => busyAction != null;
   String get botStatus => status['bot'] ?? 'stopped';
   String get snowlumaStatus => status['snowluma'] ?? 'stopped';
@@ -84,6 +93,7 @@ class ProcessConsoleState {
     Object? snowlumaWebuiUrl = _sentinel,
     bool? snowlumaManualPanel,
     Object? snowlumaManualPayload = _sentinel,
+    bool? botReady,
   }) =>
       ProcessConsoleState(
         status: status ?? this.status,
@@ -108,6 +118,7 @@ class ProcessConsoleState {
         snowlumaManualPayload: identical(snowlumaManualPayload, _sentinel)
             ? this.snowlumaManualPayload
             : snowlumaManualPayload as String?,
+        botReady: botReady ?? this.botReady,
       );
 }
 
@@ -155,7 +166,8 @@ class ProcessConsoleNotifier extends Notifier<ProcessConsoleState> {
       action: 'start',
       busyLabel: '启动中',
       instance: instance,
-      run: (runtime) => runtime.startProcess('bot', args: _botArgs(instance)),
+      run: (runtime) async =>
+          runtime.startProcess('bot', args: await _botArgs(instance)),
     );
   }
 
@@ -171,7 +183,8 @@ class ProcessConsoleNotifier extends Notifier<ProcessConsoleState> {
       action: 'restart',
       busyLabel: '重启中',
       instance: instance,
-      run: (runtime) => runtime.restartProcess('bot', args: _botArgs(instance)),
+      run: (runtime) async =>
+          runtime.restartProcess('bot', args: await _botArgs(instance)),
     );
   }
 
@@ -325,6 +338,7 @@ class ProcessConsoleNotifier extends Notifier<ProcessConsoleState> {
         status: status,
         activeInstanceId: activeInstanceId,
         errorMessage: null,
+        botReady: status['bot'] == 'running' && state.botReady,
       );
       await _syncCpuWakeLock();
     } catch (error) {
@@ -347,7 +361,12 @@ class ProcessConsoleNotifier extends Notifier<ProcessConsoleState> {
       '${instance == null ? '' : ' instance=${instance.id}'}',
     );
     final runtime = ref.read(runtimeBridgeProvider);
-    state = state.copyWith(busyAction: action, errorMessage: null);
+    // 启动、重启、停止都要把"已就绪"清掉：下一次就绪以新一轮日志为准。
+    state = state.copyWith(
+      busyAction: action,
+      errorMessage: null,
+      botReady: false,
+    );
     _appendBotLog(
       '[control] $busyLabel'
       '${instance == null ? '' : '：${instance.name}'}',
@@ -549,6 +568,9 @@ class ProcessConsoleNotifier extends Notifier<ProcessConsoleState> {
   void _onProcessEvent(ProcessEvent event) {
     if (event.name == 'bot') {
       _appendBotLog(event.line);
+      if (!state.botReady && _isBotReadyLine(event.line)) {
+        state = state.copyWith(botReady: true);
+      }
     } else if (event.name == 'snowluma') {
       // 检测 QR 码标记行：进程脚本后台监控 QR 文件并输出 MOFOX_QR_IMAGE=<path>
       if (event.line.startsWith('MOFOX_QR_IMAGE=')) {
@@ -597,6 +619,8 @@ class ProcessConsoleNotifier extends Notifier<ProcessConsoleState> {
           snowlumaWebuiUrl: null,
           snowlumaQrPayload: null,
         );
+      } else if (event.name == 'bot') {
+        state = state.copyWith(botReady: false);
       }
       unawaited(refreshStatus());
     }
@@ -618,16 +642,46 @@ class ProcessConsoleNotifier extends Notifier<ProcessConsoleState> {
     );
   }
 
-  Map<String, String> _botArgs(Instance instance) => <String, String>{
-        'instanceId': instance.id,
-        'repoPath': instance.repoPath,
-        // bot 进程脚本用这些写适配器 config.toml（自愈块）并把核心
-        // 分支对齐到实例的 channel（修复 channel 被克隆忽略的历史 bug）。
-        'botQq': instance.botQq,
-        'botNickname': instance.botNickname,
-        'wsPort': instance.wsPort.toString(),
-        'channel': instance.channel,
-      };
+  Future<Map<String, String>> _botArgs(Instance instance) async {
+    // 设置还没读到时按默认值（开启）处理。
+    final chatBridge = ref
+            .read(appSettingsProvider)
+            .valueOrNull
+            ?.chatBridgeEnabled ??
+        true;
+    final chatImageDir = chatBridge
+        ? await _chatImageDirectoryOf(instance.id)
+        : null;
+    return <String, String>{
+      'instanceId': instance.id,
+      'repoPath': instance.repoPath,
+      // bot 进程脚本用这些写适配器 config.toml（自愈块）并把核心
+      // 分支对齐到实例的 channel（修复 channel 被克隆忽略的历史 bug）。
+      'botQq': instance.botQq,
+      'botNickname': instance.botNickname,
+      'wsPort': instance.wsPort.toString(),
+      'channel': instance.channel,
+      // 聊天桥：开启时适配器改监听内部端口，原 WS 端口让给启动器内的代理。
+      // 关闭时不传，原生层让适配器继续监听 WS 端口，链路与从前一致。
+      if (chatBridge) ...<String, String>{
+        'chatBridge': '1',
+        'onebotPort': chatBridgePortFor(instance.wsPort).toString(),
+        'ownerQq': instance.ownerQq,
+        // 窗口发图片要经过的目录：代理在这里开一个只听回环地址的取图服务。
+        if (chatImageDir != null) 'chatImageDir': chatImageDir,
+      },
+    };
+  }
+
+  /// 找不到图片目录就当没有：Bot 照常启动，只是聊天窗口发不了图。
+  Future<String?> _chatImageDirectoryOf(String instanceId) async {
+    try {
+      return await ref.read(chatImageDirectoryProvider)(instanceId);
+    } catch (error) {
+      appLogger.w('process: 找不到聊天图片目录 instance=$instanceId: $error');
+      return null;
+    }
+  }
 
   Map<String, String> _snowlumaArgs(Instance instance) => <String, String>{
         'instanceId': instance.id,
@@ -649,6 +703,16 @@ class ProcessConsoleNotifier extends Notifier<ProcessConsoleState> {
     return false;
   }
 }
+
+/// Bot 完全启动时打出的那一行。
+///
+/// 控制台输出会保留颜色转义码，比对前先去掉，免得文案被转义码切开。
+bool _isBotReadyLine(String line) => line
+    .replaceAll(_ansiEscapePattern, '')
+    .contains('Neo-MoFox Bot 启动成功');
+
+final RegExp _ansiEscapePattern =
+    RegExp(r'\x1B(?:[@-Z\\-_]|\[[0-9;?]*[ -/]*[@-~])');
 
 List<String> _tail(List<String> logs) {
   final start = logs.length > _maxLogs ? logs.length - _maxLogs : 0;

@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// 与原生层的非 runtime 平台能力对话：SAF 导出 / 厂商保活引导 / 前台服务开关。
+/// 与原生层的非 runtime 平台能力对话：SAF 导出 / 聊天图片 / 厂商保活引导 / 前台服务开关。
 class PlatformGateway {
   PlatformGateway._();
 
@@ -22,6 +22,42 @@ class PlatformGateway {
   /// 用户取消返回 `null`。大文件不再整体进入内存，调用方处理完负责删除该文件。
   Future<String?> importFromSaf() async {
     return _channel.invokeMethod<String>('importFromSaf');
+  }
+
+  /// 用系统的选图界面选图片，选中的拷进聊天图片目录 [dir]，最多 [limit] 张。
+  ///
+  /// 返回拷进去的文件名，和选了却没能加入的张数（太大、不是图片、读不出来，
+  /// 或者超出了张数）。打不开选图界面时抛 [PlatformException]。
+  Future<PickedImages> pickImages({
+    required String dir,
+    required int limit,
+  }) async {
+    final result = await _channel.invokeMapMethod<String, Object?>(
+      'pickImages',
+      <String, Object>{'dir': dir, 'limit': limit},
+    );
+    return PickedImages(
+      names: (result?['names'] as List<Object?>? ?? const <Object?>[])
+          .whereType<String>()
+          .toList(growable: false),
+      failed: result?['failed'] as int? ?? 0,
+    );
+  }
+
+  /// 把一张图片存进相册。[path] 是它在应用自己目录里的绝对路径。
+  Future<SavedImage> saveImageToGallery(String path) async {
+    final result = await _channel.invokeMapMethod<String, Object?>(
+      'saveImageToGallery',
+      <String, Object>{'path': path},
+    );
+    final error = result?['error'];
+    if (error is String && error.isNotEmpty) {
+      return SavedImage(error: error);
+    }
+    return SavedImage(
+      inGallery: result?['location'] == 'gallery',
+      path: result?['path'] as String?,
+    );
   }
 
   /// 跳系统设置页（自启动 / 耗电管理 / 后台锁定），按厂商分发。
@@ -65,6 +101,28 @@ class PlatformGateway {
 
 final platformGatewayProvider =
     Provider<PlatformGateway>((_) => PlatformGateway._());
+
+/// 选图的结果：拷进聊天图片目录的文件名，和没能加入的张数。
+class PickedImages {
+  const PickedImages({required this.names, required this.failed});
+
+  final List<String> names;
+  final int failed;
+}
+
+/// 保存到相册的结果。
+///
+/// Android 10 起进系统相册（`Pictures/MoFox`）。更老的系统没有存储权限，存进了
+/// 应用自己的图片目录，[path] 是它的位置。
+class SavedImage {
+  const SavedImage({this.inGallery = false, this.path, this.error});
+
+  final bool inGallery;
+  final String? path;
+
+  /// 没存成时的原因；存成了时为 null。
+  final String? error;
+}
 
 class KeepaliveStatus {
   const KeepaliveStatus({

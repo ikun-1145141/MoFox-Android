@@ -51,14 +51,18 @@ class RuntimeScripts(
                 val botQq = args["botQq"].orEmpty()
                 val botNickname = args["botNickname"].orEmpty().ifBlank { args["botQq"].orEmpty() }.ifBlank { args["botQq"].orEmpty() }
                 val wsPort = args["wsPort"] ?: "8095"
+                // 聊天桥：内置聊天窗口开启时（onebotPort 与 wsPort 不同），适配器
+                // 改监听内部端口，wsPort 让给启动器内的代理，SnowLuma 仍连 wsPort；
+                // 关闭时 onebotPort 就是 wsPort，链路与从前一致。
+                val onebotPort = onebotPortOf(args, wsPort)
                 // 实例核心分支：跟随向导选择（main/dev），白名单防注入。
                 val channel = when (args["channel"]) {
                     "dev" -> "dev"
                     else -> "main"
                 }
                 // OneBot 适配器自愈：bot 侧适配器使用 bot 仓库自带的
-                // onebot_adapter（写入配置：reverse ws，等 SnowLuma 作为
-                // ws 客户端连入 wsPort——SnowLuma 协议端链路不变）。
+                // onebot_adapter（写入配置：reverse ws，监听 onebotPort，等
+                // SnowLuma 作为 ws 客户端连入——SnowLuma 协议端链路不变）。
                 // 历史上曾随 APK 分发 snowluma_adapter/snowluma_extension
                 // 并停用 onebot_adapter，现全部反转：清理遗留 .mfp 分发
                 // 包、停用其残留配置。
@@ -102,7 +106,7 @@ class RuntimeScripts(
                 if [ -s "${'$'}OB_DIR/config.toml" ]; then
                   EXISTING_QQ=$(grep -oP '(?<=qq_id = ")[^"]*' "${'$'}OB_DIR/config.toml" 2>/dev/null || true)
                   EXISTING_PORT=$(grep -oP '(?<=port = )[0-9]+' "${'$'}OB_DIR/config.toml" 2>/dev/null || true)
-                  if [ "${'$'}EXISTING_QQ" = "$botQq" ] && [ "${'$'}EXISTING_PORT" = "$wsPort" ]; then
+                  if [ "${'$'}EXISTING_QQ" = "$botQq" ] && [ "${'$'}EXISTING_PORT" = "$onebotPort" ]; then
                     SHOULD_WRITE=0
                   fi
                 fi
@@ -119,7 +123,7 @@ class RuntimeScripts(
                 [onebot_server]
                 mode = "reverse"
                 host = "localhost"
-                port = $wsPort
+                port = $onebotPort
                 access_token = ""
                 MOFOX_EOF
                 fi
@@ -867,11 +871,12 @@ class RuntimeScripts(
     private fun writeAdapterBody(args: Map<String, String>): String {
         val repoPath = args["repoPath"] ?: "/root/Neo-MoFox"
         val wsPort = args["wsPort"] ?: "8095"
+        val onebotPort = onebotPortOf(args, wsPort)
         val botQq = args["botQq"].orEmpty()
         val botNickname = args["botNickname"].orEmpty()
         // OneBot 适配器（bot 仓库自带的 onebot_adapter，reverse 模式：
-        // 适配器在 wsPort 起 ws 服务端，SnowLuma 按其 onebot.json 的
-        // wsClients 连入）。历史遗留的 snowluma_adapter 停用，避免争抢端口。
+        // 适配器在 onebotPort 起 ws 服务端，SnowLuma 按其 onebot.json 的
+        // wsClients 连入 wsPort——聊天桥开启时 wsPort 由启动器内的代理接管）。
         val obDir = "${shellQuote(repoPath)}/config/plugins/onebot_adapter"
         val slDir = "${shellQuote(repoPath)}/config/plugins/snowluma_adapter"
         return loginBody(
@@ -889,15 +894,22 @@ class RuntimeScripts(
             [onebot_server]
             mode = "reverse"
             host = "localhost"
-            port = $wsPort
+            port = $onebotPort
             access_token = ""
             MOFOX_EOF
             if [ -f $slDir/config.toml ]; then
-              sed -i 's/^enabled *= *true/enabled = false/' $slDir/config.toml || true
+                sed -i 's/^enabled *= *true/enabled = false/' $slDir/config.toml || true
             fi
             """.trimIndent(),
         )
     }
+
+    /**
+     * 聊天桥给 OneBot 适配器用的监听端口。调用方没传或传了非法值时就是 [wsPort]，
+     * 链路与没有聊天桥时一致。
+     */
+    private fun onebotPortOf(args: Map<String, String>, wsPort: String): String =
+        args["onebotPort"]?.trim()?.toIntOrNull()?.takeIf { it in 1..65535 }?.toString() ?: wsPort
 
     private fun writeSnowlumaConfigBody(args: Map<String, String>): String {
         val wsPort = args["wsPort"] ?: "8095"

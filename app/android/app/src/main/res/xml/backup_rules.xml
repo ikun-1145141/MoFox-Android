@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 及以下的自动备份规则。只写排除项，其余照旧全部备份。 -->
+<full-backup-content>
+    <!-- 内置聊天窗口的聊天记录是明文，不进系统备份。
+         app_flutter 是应用文档目录（getApplicationDocumentsDirectory），
+         它在数据根目录下，所以域是 root。 -->
+    <exclude domain="root" path="app_flutter/chat" />
+</full-backup-content>

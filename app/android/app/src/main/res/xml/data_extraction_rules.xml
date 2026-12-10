@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 及以上的备份与设备迁移规则。只写排除项，其余照旧全部备份。 -->
+<data-extraction-rules>
+    <!-- 内置聊天窗口的聊天记录是明文，既不进云备份，也不随设备迁移带走。 -->
+    <cloud-backup>
+        <exclude domain="root" path="app_flutter/chat" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="app_flutter/chat" />
+    </device-transfer>
+</data-extraction-rules>

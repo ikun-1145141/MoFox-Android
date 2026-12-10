@@ -5,7 +5,9 @@ import '../../../app/router/app_router.dart';
 
 /// 顶层壳：底部 NavigationBar（< 600 dp）+ 侧边 NavigationRail（≥ 600 dp）。
 ///
-/// Tab 顺序：首页 → 管理 → 终端 → 设置。
+/// Tab 顺序：概览 → 实例 → 聊天 → 设置。
+///
+/// 终端不在这里：入口在设置页、首页顶栏和实例卡片，打开的是全屏页。
 class ShellPage extends StatelessWidget {
   const ShellPage({required this.navigationShell, super.key});
 
@@ -73,9 +75,9 @@ class ShellPage extends StatelessWidget {
                           label: Text('实例'),
                         ),
                         NavigationRailDestination(
-                          icon: Icon(Icons.terminal_outlined),
-                          selectedIcon: Icon(Icons.terminal),
-                          label: Text('终端'),
+                          icon: Icon(Icons.chat_bubble_outline),
+                          selectedIcon: Icon(Icons.chat_bubble),
+                          label: Text('聊天'),
                         ),
                         NavigationRailDestination(
                           icon: Icon(Icons.settings_outlined),
@@ -91,34 +93,40 @@ class ShellPage extends StatelessWidget {
               ),
             );
           }
+          // 只在聊天页：打字时把底栏收起来，否则底栏会被键盘顶到屏幕中间。
+          // 别的页面照旧，底栏留在键盘上方。
+          final keyboardOpen =
+              tab == chatTabIndex && MediaQuery.viewInsetsOf(context).bottom > 0;
           return Scaffold(
             body: navigationShell,
-            bottomNavigationBar: NavigationBar(
-              selectedIndex: tab,
-              onDestinationSelected: (i) => _go(context, i),
-              destinations: const <NavigationDestination>[
-                NavigationDestination(
-                  icon: Icon(Icons.home_outlined),
-                  selectedIcon: Icon(Icons.home),
-                  label: '概览',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.dashboard_outlined),
-                  selectedIcon: Icon(Icons.dashboard),
-                  label: '实例',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.terminal_outlined),
-                  selectedIcon: Icon(Icons.terminal),
-                  label: '终端',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.settings_outlined),
-                  selectedIcon: Icon(Icons.settings),
-                  label: '设置',
-                ),
-              ],
-            ),
+            bottomNavigationBar: keyboardOpen
+                ? null
+                : NavigationBar(
+                    selectedIndex: tab,
+                    onDestinationSelected: (i) => _go(context, i),
+                    destinations: const <NavigationDestination>[
+                      NavigationDestination(
+                        icon: Icon(Icons.home_outlined),
+                        selectedIcon: Icon(Icons.home),
+                        label: '概览',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.dashboard_outlined),
+                        selectedIcon: Icon(Icons.dashboard),
+                        label: '实例',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.chat_bubble_outline),
+                        selectedIcon: Icon(Icons.chat_bubble),
+                        label: '聊天',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.settings_outlined),
+                        selectedIcon: Icon(Icons.settings),
+                        label: '设置',
+                      ),
+                    ],
+                  ),
           );
         },
       ),

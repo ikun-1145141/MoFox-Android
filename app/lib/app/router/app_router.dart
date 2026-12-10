@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../features/dashboard/presentation/dashboard_page.dart';
 import '../../features/assistant/presentation/assistant_settings_page.dart';
+import '../../features/chat/presentation/chat_page.dart';
+import '../../features/dashboard/presentation/dashboard_page.dart';
 import '../../features/file_manager/domain/rootfs_file_models.dart';
 import '../../features/file_manager/presentation/instance_files_page.dart';
 import '../../features/file_manager/presentation/text_file_editor_page.dart';
@@ -33,6 +34,7 @@ abstract final class AppRoute {
   static const String shell = '/';
   static const String home = '/home';
   static const String dashboard = '/dashboard';
+  static const String chat = '/chat';
   static const String instanceDetail = '/dashboard/instance';
   static const String vncScreen = '/instance/vnc';
   static const String instanceFiles = '/instance-files';
@@ -171,9 +173,28 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           );
         },
       ),
-      // 实例目录终端：必须是顶层独立路由（不能复用底部导航的 /terminal
-      // 分支——push 一个 StatefulShellBranch 路由会让 shell 页面以相同
-      // key 重复入栈，触发 Navigator 的重复 page key 断言红屏）。
+      // 终端页：顶层全屏路由，从设置页、首页顶栏、实例卡片 push 进来。
+      // 它不在底部导航里了（那个位置给了聊天窗口）。
+      // key 含微秒时间戳：可以反复打开，不与栈中已有的终端页冲突。
+      GoRoute(
+        path: AppRoute.terminal,
+        pageBuilder: (_, state) {
+          final extra = state.extra;
+          final values = extra is Map<String, String> ? extra : null;
+          return MaterialPage(
+            key: ValueKey(
+              'terminal-${DateTime.now().microsecondsSinceEpoch}',
+            ),
+            child: TerminalPage(
+              cwd: values?['cwd'] ?? '/root',
+              title: values?['title'] ?? '终端',
+              instanceId: values?['instanceId'],
+            ),
+          );
+        },
+      ),
+      // 实例目录终端：从实例详情页进入。和上面的终端页是两个入口，
+      // 各自入栈，互不复用页面。
       // key 含微秒时间戳：同实例可以反复 push，不与栈中已有页冲突。
       GoRoute(
         path: AppRoute.instanceTerminal,
@@ -263,16 +284,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: <RouteBase>[
               GoRoute(
-                path: AppRoute.terminal,
-                builder: (_, state) {
-                  final extra = state.extra;
-                  final values = extra is Map<String, String> ? extra : null;
-                  return TerminalPage(
-                    cwd: values?['cwd'] ?? '/root',
-                    title: values?['title'] ?? '终端',
-                    instanceId: values?['instanceId'],
-                  );
-                },
+                path: AppRoute.chat,
+                builder: (_, __) => const ChatPage(),
               ),
             ],
           ),
@@ -289,6 +302,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     ],
   );
 });
+
+/// 聊天在底部导航里是第几项。要和上面 [StatefulShellBranch] 的顺序一致。
+const int chatTabIndex = 2;
 
 class _StartupGatePage extends ConsumerWidget {
   const _StartupGatePage();

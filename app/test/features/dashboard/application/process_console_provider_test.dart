@@ -1,8 +1,21 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mofox_android/features/chat/application/chat_history_store.dart';
 import 'package:mofox_android/features/dashboard/application/process_console_provider.dart';
 import 'package:mofox_android/features/instance/domain/instance.dart';
+import 'package:mofox_android/features/settings/application/app_settings_provider.dart';
+
+/// 启动 Bot 时找聊天图片目录的替身：测试里没有 path_provider。
+Future<String> imageDirectoryFor(String instanceId) async =>
+    '/data/chat/img/$instanceId';
+
+ProviderContainer createContainer({Override? extra}) => ProviderContainer(
+      overrides: <Override>[
+        chatImageDirectoryProvider.overrideWithValue(imageDirectoryFor),
+        if (extra != null) extra,
+      ],
+    );
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -11,6 +24,7 @@ void main() {
 
   late TestDefaultBinaryMessenger messenger;
   late List<String> actions;
+  late Map<Object?, Object?> lastProcessArgs;
   late List<bool> keepScreenOnValues;
   late Map<String, String> processStatus;
 
@@ -29,6 +43,7 @@ void main() {
     messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     actions = <String>[];
+    lastProcessArgs = <Object?, Object?>{};
     keepScreenOnValues = <bool>[];
     processStatus = <String, String>{
       'bot': 'stopped',
@@ -36,67 +51,68 @@ void main() {
       'activeInstanceId': '',
     };
 
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('mofox/runtime'),
-      (call) async {
-        switch (call.method) {
-          case 'processStatus':
-            return Map<String, String>.of(processStatus);
-          case 'runInstallTask':
+    messenger
+      ..setMockMethodCallHandler(
+        const MethodChannel('mofox/runtime'),
+        (call) async {
+          switch (call.method) {
+            case 'processStatus':
+              return Map<String, String>.of(processStatus);
+            case 'runInstallTask':
+              final arguments = call.arguments! as Map<Object?, Object?>;
+              final task = arguments['task']! as String;
+              actions.add(task);
+              return <String, Object?>{
+                'success': true,
+                'logs': <String>[],
+              };
+            case 'startProcess':
+              final arguments = call.arguments! as Map<Object?, Object?>;
+              final name = arguments['name']! as String;
+              final args = arguments['args']! as Map<Object?, Object?>;
+              actions.add('start:$name');
+              lastProcessArgs = args;
+              processStatus[name] = 'running';
+              processStatus['activeInstanceId'] =
+                  args['instanceId']?.toString() ?? '';
+              return null;
+            case 'stopProcess':
+              final arguments = call.arguments! as Map<Object?, Object?>;
+              final name = arguments['name']! as String;
+              actions.add('stop:$name');
+              processStatus[name] = 'stopped';
+              if (processStatus['bot'] == 'stopped' &&
+                  processStatus['snowluma'] == 'stopped') {
+                processStatus['activeInstanceId'] = '';
+              }
+              return null;
+            case 'restartProcess':
+              final arguments = call.arguments! as Map<Object?, Object?>;
+              final name = arguments['name']! as String;
+              final args = arguments['args']! as Map<Object?, Object?>;
+              actions.add('restart:$name');
+              processStatus[name] = 'running';
+              processStatus['activeInstanceId'] =
+                  args['instanceId']?.toString() ?? '';
+              return null;
+          }
+          return null;
+        },
+      )
+      ..setMockMethodCallHandler(
+        const MethodChannel('mofox/platform'),
+        (call) async {
+          if (call.method == 'setKeepScreenOn') {
             final arguments = call.arguments! as Map<Object?, Object?>;
-            final task = arguments['task']! as String;
-            actions.add(task);
-            return <String, Object?>{
-              'success': true,
-              'logs': <String>[],
-            };
-          case 'startProcess':
-            final arguments = call.arguments! as Map<Object?, Object?>;
-            final name = arguments['name']! as String;
-            final args = arguments['args']! as Map<Object?, Object?>;
-            actions.add('start:$name');
-            processStatus[name] = 'running';
-            processStatus['activeInstanceId'] =
-                args['instanceId']?.toString() ?? '';
-            return null;
-          case 'stopProcess':
-            final arguments = call.arguments! as Map<Object?, Object?>;
-            final name = arguments['name']! as String;
-            actions.add('stop:$name');
-            processStatus[name] = 'stopped';
-            if (processStatus['bot'] == 'stopped' &&
-                processStatus['snowluma'] == 'stopped') {
-              processStatus['activeInstanceId'] = '';
-            }
-            return null;
-          case 'restartProcess':
-            final arguments = call.arguments! as Map<Object?, Object?>;
-            final name = arguments['name']! as String;
-            final args = arguments['args']! as Map<Object?, Object?>;
-            actions.add('restart:$name');
-            processStatus[name] = 'running';
-            processStatus['activeInstanceId'] =
-                args['instanceId']?.toString() ?? '';
-            return null;
-        }
-        return null;
-      },
-    );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('mofox/platform'),
-      (call) async {
-        if (call.method == 'setKeepScreenOn') {
-          final arguments = call.arguments! as Map<Object?, Object?>;
-          keepScreenOnValues.add(arguments['enabled']! as bool);
-        }
-        return null;
-      },
-    );
-
-    messenger.setMockMessageHandler('mofox/runtime/events', (message) async {
-      codec.decodeMethodCall(message);
-      return codec.encodeSuccessEnvelope(null);
-    });
+            keepScreenOnValues.add(arguments['enabled']! as bool);
+          }
+          return null;
+        },
+      )
+      ..setMockMessageHandler('mofox/runtime/events', (message) async {
+        codec.decodeMethodCall(message);
+        return codec.encodeSuccessEnvelope(null);
+      });
   });
 
   tearDown(() {
@@ -107,7 +123,7 @@ void main() {
   });
 
   test('SnowLuma start goes straight to the process (no install tasks)', () async {
-    final container = ProviderContainer();
+    final container = createContainer();
     addTearDown(container.dispose);
     final notifier = container.read(processConsoleProvider.notifier);
 
@@ -121,7 +137,7 @@ void main() {
   });
 
   test('SnowLuma restart also skips install tasks', () async {
-    final container = ProviderContainer();
+    final container = createContainer();
     addTearDown(container.dispose);
     final notifier = container.read(processConsoleProvider.notifier);
 
@@ -132,7 +148,7 @@ void main() {
   });
 
   test('cancelSnowlumaLogin stops the snowluma process', () async {
-    final container = ProviderContainer();
+    final container = createContainer();
     addTearDown(container.dispose);
     final notifier = container.read(processConsoleProvider.notifier);
     await notifier.startSnowluma(_instance);
@@ -146,7 +162,7 @@ void main() {
   });
 
   test('QR payload from process stream is cleared by MOFOX_LOGIN_OK', () async {
-    final container = ProviderContainer();
+    final container = createContainer();
     addTearDown(container.dispose);
     final notifier = container.read(processConsoleProvider.notifier);
     await notifier.startSnowluma(_instance);
@@ -170,7 +186,7 @@ void main() {
   });
 
   test('legacy 配置加载 log line also clears the QR payload', () async {
-    final container = ProviderContainer();
+    final container = createContainer();
     addTearDown(container.dispose);
     final notifier = container.read(processConsoleProvider.notifier);
     await notifier.startSnowluma(_instance);
@@ -195,7 +211,7 @@ void main() {
 
   test('MOFOX_WEBUI_URL from process stream updates snowlumaWebuiUrl',
       () async {
-    final container = ProviderContainer();
+    final container = createContainer();
     addTearDown(container.dispose);
     final notifier = container.read(processConsoleProvider.notifier);
     await notifier.startSnowluma(_instance);
@@ -213,8 +229,58 @@ void main() {
     );
   });
 
+  test('starting the bot hands over the chat image directory', () async {
+    final container = createContainer();
+    addTearDown(container.dispose);
+    final notifier = container.read(processConsoleProvider.notifier);
+    await notifier.refreshStatus();
+
+    await notifier.startBot(_instance);
+
+    // 聊天桥开着：窗口发图片要经过的目录交给原生层，代理在那里开取图服务。
+    expect(lastProcessArgs['chatBridge'], '1');
+    expect(
+      lastProcessArgs['chatImageDir'],
+      '/data/chat/img/${_instance.id}',
+    );
+  });
+
+  test('no chat image directory when the chat bridge is switched off',
+      () async {
+    final container = createContainer(
+      extra: appSettingsProvider.overrideWith(FakeSettingsNotifier.new),
+    );
+    addTearDown(container.dispose);
+    await container.read(appSettingsProvider.future);
+    final notifier = container.read(processConsoleProvider.notifier);
+    await notifier.refreshStatus();
+
+    await notifier.startBot(_instance);
+
+    expect(lastProcessArgs.containsKey('chatBridge'), isFalse);
+    expect(lastProcessArgs.containsKey('chatImageDir'), isFalse);
+  });
+
+  test('a missing chat image directory does not keep the bot from starting',
+      () async {
+    final container = createContainer(
+      extra: chatImageDirectoryProvider.overrideWithValue(
+        (_) async => throw StateError('no documents directory'),
+      ),
+    );
+    addTearDown(container.dispose);
+    final notifier = container.read(processConsoleProvider.notifier);
+    await notifier.refreshStatus();
+
+    await notifier.startBot(_instance);
+
+    expect(actions, <String>['start:bot']);
+    expect(lastProcessArgs['chatBridge'], '1');
+    expect(lastProcessArgs.containsKey('chatImageDir'), isFalse);
+  });
+
   test('only the active instance reports the global bot as running', () async {
-    final container = ProviderContainer();
+    final container = createContainer();
     addTearDown(container.dispose);
     final notifier = container.read(processConsoleProvider.notifier);
     await notifier.refreshStatus();
@@ -229,7 +295,7 @@ void main() {
 
   test('starting a second instance does not steal the active process',
       () async {
-    final container = ProviderContainer();
+    final container = createContainer();
     addTearDown(container.dispose);
     final notifier = container.read(processConsoleProvider.notifier);
     await notifier.refreshStatus();
@@ -248,7 +314,7 @@ void main() {
   test('a running process with unknown ownership cannot be claimed', () async {
     processStatus['bot'] = 'running';
     processStatus['activeInstanceId'] = '';
-    final container = ProviderContainer();
+    final container = createContainer();
     addTearDown(container.dispose);
     final notifier = container.read(processConsoleProvider.notifier);
     await notifier.refreshStatus();
@@ -264,7 +330,7 @@ void main() {
   });
 
   test('stopping all active processes clears the active instance', () async {
-    final container = ProviderContainer();
+    final container = createContainer();
     addTearDown(container.dispose);
     final notifier = container.read(processConsoleProvider.notifier);
     await notifier.refreshStatus();
@@ -307,3 +373,17 @@ final Instance _otherInstance = Instance(
   installDir: '/root/instances/other-instance',
   createdAt: DateTime.utc(2026),
 );
+
+/// 设置里的开关关着的替身，省得动 SharedPreferences。
+class FakeSettingsNotifier extends AppSettingsNotifier {
+  @override
+  Future<AppSettings> build() async => const AppSettings(
+        themeMode: AppThemeMode.system,
+        dynamicColorEnabled: true,
+        mainImageMode: MainImageMode.expressive,
+        terminalHapticsEnabled: true,
+        lockScreenKeepAlive: false,
+        chatBridgeEnabled: false,
+        chatNoticeDismissed: true,
+      );
+}

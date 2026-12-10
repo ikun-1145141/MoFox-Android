@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +8,8 @@ import 'package:mofox_android/app/router/app_router.dart';
 import 'package:mofox_android/core/theme/app_theme.dart';
 import 'package:mofox_android/core/ui/app_components.dart';
 import 'package:mofox_android/features/assistant/application/assistant_settings_notifier.dart';
+import 'package:mofox_android/features/chat/application/chat_provider.dart';
+import 'package:mofox_android/features/chat/presentation/chat_info.dart';
 import 'package:mofox_android/features/dashboard/application/process_console_provider.dart';
 import 'package:mofox_android/features/instance/application/instance_repository.dart';
 import 'package:mofox_android/features/instance/domain/instance.dart';
@@ -22,6 +26,10 @@ class SettingsPage extends ConsumerWidget {
     final process = ref.watch(processConsoleProvider);
     final instances = ref.watch(instancesProvider);
     final errorReport = ref.watch(errorReportProvider);
+    // 只关心有没有可聊天的实例；聊天消息本身的变化不该让设置页重建。
+    final hasChatInstance = ref.watch(
+      chatProvider.select((state) => state.instanceId != null),
+    );
 
     return Scaffold(
       appBar: AppBar(title: const Text('设置')),
@@ -103,6 +111,48 @@ class SettingsPage extends ConsumerWidget {
                         );
                       }
                     },
+                  ),
+                  AppSettingTile(
+                    leading: const Icon(Icons.terminal_outlined),
+                    title: '打开终端',
+                    subtitle: '在 /root 打开交互式终端',
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => context.push(
+                      AppRoute.terminal,
+                      extra: <String, String>{'cwd': '/root', 'title': '终端'},
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              AppSectionCard(
+                title: '聊天',
+                children: <Widget>[
+                  AppSwitchSettingTile(
+                    secondary: const Icon(Icons.chat_bubble_outline),
+                    title: '启用聊天窗口',
+                    subtitle: '聊天消息直接交给 Bot，不经过 QQ 协议端；修改后重启 Bot 生效',
+                    value: appSettings.chatBridgeEnabled,
+                    onChanged: (value) async {
+                      try {
+                        await ref
+                            .read(appSettingsProvider.notifier)
+                            .setChatBridgeEnabled(enabled: value);
+                      } on Object {
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('保存聊天窗口设置失败')),
+                        );
+                      }
+                    },
+                  ),
+                  AppSettingTile(
+                    leading: const Icon(Icons.delete_outline),
+                    title: '清除聊天记录',
+                    subtitle: '删除聊天窗口当前显示的那个实例在本机留存的聊天记录和图片',
+                    enabled: hasChatInstance,
+                    onTap: () =>
+                        unawaited(confirmClearChatHistory(context, ref: ref)),
                   ),
                 ],
               ),
